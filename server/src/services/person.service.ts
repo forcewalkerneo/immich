@@ -730,6 +730,14 @@ export class PersonService extends BaseService {
   async deleteFace(auth: AuthDto, id: string, dto: AssetFaceDeleteDto): Promise<void> {
     await this.requireAccess({ auth, permission: Permission.FaceDelete, ids: [id] });
 
-    return dto.force ? this.personRepository.deleteAssetFace(id) : this.personRepository.softDeleteAssetFaces(id);
+    // a person whose feature photo is this face needs a new one, otherwise it keeps
+    // pointing at a face that is gone and the person thumbnail can never be rebuilt
+    const person = await this.personRepository.getByFaceAssetId(id);
+
+    await (dto.force ? this.personRepository.deleteAssetFace(id) : this.personRepository.softDeleteAssetFaces(id));
+
+    if (person) {
+      await this.createNewFeaturePhoto([person]);
+    }
   }
 }

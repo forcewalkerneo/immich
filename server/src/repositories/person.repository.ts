@@ -204,6 +204,14 @@ export class PersonRepository {
       .stream();
   }
 
+  getByFaceAssetId(faceAssetId: string) {
+    return this.db
+      .selectFrom('person')
+      .selectAll('person')
+      .where('person.faceAssetId', '=', faceAssetId)
+      .executeTakeFirst();
+  }
+
   @GenerateSql()
   getFileSamples() {
     return this.db

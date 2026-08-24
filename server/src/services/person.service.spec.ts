@@ -535,6 +535,103 @@ describe(PersonService.name, () => {
     });
   });
 
+  describe('deleteFace', () => {
+    it('should give the person a new feature photo when its feature photo is deleted', async () => {
+      const auth = AuthFactory.create();
+      const face = AssetFaceFactory.create();
+      const person = PersonFactory.create({ faceAssetId: face.id });
+      const replacement = AssetFaceFactory.create({ personGroupId: person.personGroupId });
+
+      mocks.access.person.checkFaceOwnerAccess.mockResolvedValue(new Set([face.id]));
+      mocks.person.getByFaceAssetId.mockResolvedValue(person);
+      mocks.person.getRandomFace.mockResolvedValue(replacement);
+      mocks.person.update.mockResolvedValue({ ...person, faceAssetId: replacement.id });
+
+      await expect(sut.deleteFace(auth, face.id, { force: false })).resolves.toBeUndefined();
+
+      expect(mocks.person.softDeleteAssetFaces).toHaveBeenCalledWith(face.id);
+      expect(mocks.person.update).toHaveBeenCalledWith({
+        ownerId: person.ownerId,
+        personGroupId: person.personGroupId,
+        faceAssetId: replacement.id,
+      });
+      expect(mocks.job.queueAll).toHaveBeenCalledWith([
+        {
+          name: JobName.PersonGenerateThumbnail,
+          data: { ownerId: person.ownerId, personGroupId: person.personGroupId },
+        },
+      ]);
+    });
+
+    it('should give the person a new feature photo when its feature photo is force deleted', async () => {
+      const auth = AuthFactory.create();
+      const face = AssetFaceFactory.create();
+      const person = PersonFactory.create({ faceAssetId: face.id });
+      const replacement = AssetFaceFactory.create({ personGroupId: person.personGroupId });
+
+      mocks.access.person.checkFaceOwnerAccess.mockResolvedValue(new Set([face.id]));
+      mocks.person.getByFaceAssetId.mockResolvedValue(person);
+      mocks.person.getRandomFace.mockResolvedValue(replacement);
+      mocks.person.update.mockResolvedValue({ ...person, faceAssetId: replacement.id });
+
+      await expect(sut.deleteFace(auth, face.id, { force: true })).resolves.toBeUndefined();
+
+      expect(mocks.person.deleteAssetFace).toHaveBeenCalledWith(face.id);
+      expect(mocks.person.softDeleteAssetFaces).not.toHaveBeenCalled();
+      expect(mocks.person.update).toHaveBeenCalledWith({
+        ownerId: person.ownerId,
+        personGroupId: person.personGroupId,
+        faceAssetId: replacement.id,
+      });
+    });
+
+    it('should delete the face before picking the replacement', async () => {
+      // getRandomFace only skips faces that are already deleted, so picking a
+      // replacement first can hand back the very face being removed
+      const auth = AuthFactory.create();
+      const face = AssetFaceFactory.create();
+      const person = PersonFactory.create({ faceAssetId: face.id });
+
+      mocks.access.person.checkFaceOwnerAccess.mockResolvedValue(new Set([face.id]));
+      mocks.person.getByFaceAssetId.mockResolvedValue(person);
+      mocks.person.getRandomFace.mockResolvedValue(AssetFaceFactory.create());
+      mocks.person.update.mockResolvedValue(person);
+
+      await sut.deleteFace(auth, face.id, { force: false });
+
+      expect(mocks.person.softDeleteAssetFaces.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.person.getRandomFace.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('should not touch feature photos when the deleted face is not one', async () => {
+      const auth = AuthFactory.create();
+      const face = AssetFaceFactory.create();
+
+      mocks.access.person.checkFaceOwnerAccess.mockResolvedValue(new Set([face.id]));
+      mocks.person.getByFaceAssetId.mockResolvedValue(void 0);
+
+      await expect(sut.deleteFace(auth, face.id, { force: false })).resolves.toBeUndefined();
+
+      expect(mocks.person.softDeleteAssetFaces).toHaveBeenCalledWith(face.id);
+      expect(mocks.person.getRandomFace).not.toHaveBeenCalled();
+      expect(mocks.person.update).not.toHaveBeenCalled();
+      expect(mocks.job.queueAll).not.toHaveBeenCalled();
+    });
+
+    it('should reject deleting a face the user does not own', async () => {
+      const auth = AuthFactory.create();
+      const face = AssetFaceFactory.create();
+
+      mocks.access.person.checkFaceOwnerAccess.mockResolvedValue(new Set());
+
+      await expect(sut.deleteFace(auth, face.id, { force: false })).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(mocks.person.softDeleteAssetFaces).not.toHaveBeenCalled();
+      expect(mocks.person.deleteAssetFace).not.toHaveBeenCalled();
+    });
+  });
+
   describe('reassignFacesById', () => {
     it('should create a new person', async () => {
       const face = AssetFaceFactory.create();
